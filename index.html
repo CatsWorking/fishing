@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bean Fisher</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden; /* Prevent scrolling on mobile while mashing */
+            touch-action: manipulation; /* Improve touch response */
+        }
+        
+        .pixel-font {
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+        }
+
+        /* Custom Scrollbar for inventory */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #888; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #555; 
+        }
+
+        /* Animations */
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+        
+        .animate-float {
+            animation: float 3s ease-in-out infinite;
+        }
+
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+
+        .shake-element {
+            animation: shake 0.5s;
+            animation-iteration-count: infinite;
+        }
+
+        .modal-bg {
+            background-color: rgba(0, 0, 0, 0.5);
+        }
+
+        #gameCanvas {
+            /* Handled by JS drawing now for dynamic sky */
+            background-color: #87CEEB;
+            border-bottom: 4px solid #4a5568;
+        }
+    </style>
+</head>
+<body class="bg-gray-800 text-white h-screen flex flex-col select-none">
+
+    <!-- Top Bar: Stats -->
+    <div class="h-16 bg-gray-900 flex items-center justify-between px-4 border-b border-gray-700 shadow-lg z-10">
+        <div class="flex items-center space-x-4">
+            <div class="flex flex-col">
+                <span class="text-yellow-400 font-bold text-lg">🪙 <span id="ui-coins">0</span></span>
+                <span class="text-xs text-gray-400">Coins</span>
+            </div>
+            <div class="flex flex-col">
+                <span class="text-blue-400 font-bold text-lg">⭐ <span id="ui-level">1</span></span>
+                <span class="text-xs text-gray-400">Lvl (<span id="ui-xp">0</span> XP)</span>
+            </div>
+            <div class="flex flex-col">
+                <span class="text-green-400 font-bold text-lg">🔧 <span id="ui-points">0</span></span>
+                <span class="text-xs text-gray-400">Upgrade Pts</span>
+            </div>
+        </div>
+        
+        <div class="flex items-center space-x-2 bg-gray-800 p-2 rounded border border-gray-600">
+            <span class="text-sm text-gray-300">Active Bait:</span>
+            <span id="ui-bait-name" class="font-bold text-orange-300">Worm</span>
+            <span class="text-xs bg-gray-700 px-2 py-1 rounded-full text-white" id="ui-bait-count">x5</span>
+        </div>
+    </div>
+
+    <!-- Main Game Area -->
+    <div class="flex-1 flex flex-col md:flex-row overflow-hidden">
+        
+        <!-- Left: Game View -->
+        <div class="relative w-full md:w-2/3 h-1/2 md:h-full flex flex-col">
+            <!-- Canvas -->
+            <canvas id="gameCanvas" class="w-full h-full block cursor-pointer"></canvas>
+            
+            <!-- Overlay UI (Mini-game / Messages) -->
+            <div id="message-overlay" class="absolute top-10 left-1/2 transform -translate-x-1/2 bg-black bg-opacity-70 px-4 py-2 rounded text-white font-bold hidden pointer-events-none z-20">
+                Waiting for bite...
+            </div>
+
+            <!-- Mini-game UI -->
+            <div id="minigame-ui" class="absolute bottom-10 left-1/2 transform -translate-x-1/2 w-3/4 max-w-md hidden flex-col items-center z-20">
+                <div class="text-white font-black text-2xl mb-2 drop-shadow-md animate-pulse">MASH SPACE!</div>
+                <div class="w-full h-8 bg-gray-700 rounded-full border-2 border-white overflow-hidden relative shadow-lg">
+                    <!-- Progress Bar -->
+                    <div id="mg-bar" class="h-full bg-gradient-to-r from-red-500 via-yellow-500 to-green-500 w-0 transition-all duration-75"></div>
+                    <!-- Marker for success -->
+                    <div class="absolute top-0 right-0 h-full w-1 bg-white opacity-50"></div>
+                </div>
+                <div class="mt-1 text-sm text-white font-bold drop-shadow">Time: <span id="mg-timer">7.0</span>s</div>
+            </div>
+
+            <!-- Mobile Controls (Visible only on small screens during minigame) -->
+            <button id="mobile-reel-btn" class="absolute bottom-4 right-4 w-24 h-24 bg-red-500 rounded-full border-4 border-red-700 shadow-xl active:bg-red-600 hidden md:hidden flex items-center justify-center text-white font-bold z-30">
+                REEL!
+            </button>
+        </div>
+
+        <!-- Right: Dashboard (Tabs) -->
+        <div class="w-full md:w-1/3 bg-gray-800 border-l border-gray-700 flex flex-col h-1/2 md:h-full z-10">
+            <!-- Tabs -->
+            <div class="flex border-b border-gray-700 bg-gray-900">
+                <button class="flex-1 py-3 text-sm font-bold hover:bg-gray-800 text-blue-400 border-b-2 border-blue-400" onclick="switchTab('inventory')" id="tab-btn-inventory">Inventory</button>
+                <button class="flex-1 py-3 text-sm font-bold hover:bg-gray-800 text-gray-400" onclick="switchTab('shop')" id="tab-btn-shop">Shop</button>
+                <button class="flex-1 py-3 text-sm font-bold hover:bg-gray-800 text-gray-400" onclick="switchTab('upgrades')" id="tab-btn-upgrades">Rod</button>
+                <button class="flex-1 py-3 text-sm font-bold hover:bg-gray-800 text-gray-400" onclick="switchTab('quests')" id="tab-btn-quests">Cornelius</button>
+            </div>
+
+            <!-- Content Area -->
+            <div class="flex-1 overflow-y-auto p-4 bg-gray-800 relative">
+                
+                <!-- Inventory Tab -->
+                <div id="tab-inventory" class="space-y-4">
+                    <div class="flex justify-between items-center mb-2">
+                        <h2 class="text-xl font-bold">Catch Log</h2>
+                        <button onclick="sellAllFish()" class="bg-yellow-600 hover:bg-yellow-500 text-white px-3 py-1 rounded text-sm font-bold shadow">Sell All Fish</button>
+                    </div>
+                    <div id="inventory-list" class="grid grid-cols-1 gap-2">
+                        <div class="text-gray-500 text-center italic mt-10">Your cooler is empty. Go fish!</div>
+                    </div>
+                </div>
+
+                <!-- Shop Tab -->
+                <div id="tab-shop" class="hidden space-y-4">
+                    <h2 class="text-xl font-bold text-yellow-400 mb-2">Bait Shop</h2>
+                    <div id="bait-list" class="space-y-2">
+                        <!-- Populated by JS -->
+                    </div>
+                    <div class="mt-6 pt-4 border-t border-gray-700">
+                         <p class="text-sm text-gray-400 mb-2">Out of coins and bait?</p>
+                         <button onclick="scroungeForWorms()" class="w-full bg-gray-700 hover:bg-gray-600 py-2 rounded text-sm border border-gray-500">Scrounge for Worms</button>
+                    </div>
+                </div>
+
+                <!-- Upgrades Tab -->
+                <div id="tab-upgrades" class="hidden space-y-4">
+                    <div class="bg-blue-900 p-4 rounded-lg mb-4 text-center">
+                        <div class="text-sm text-blue-200">Available Points</div>
+                        <div class="text-3xl font-bold text-white" id="upgrade-points-display">0</div>
+                    </div>
+
+                    <div class="space-y-3">
+                        <!-- Reel Speed -->
+                        <div class="bg-gray-700 p-3 rounded flex justify-between items-center">
+                            <div>
+                                <div class="font-bold">Reel Speed</div>
+                                <div class="text-xs text-gray-400">Makes the bar fill faster</div>
+                                <div class="text-xs text-blue-300">Lvl <span id="lvl-speed">1</span></div>
+                            </div>
+                            <button onclick="buyUpgrade('speed')" class="bg-green-600 hover:bg-green-500 px-3 py-1 rounded font-bold text-sm disabled:opacity-50 disabled:cursor-not-allowed" id="btn-upg-speed">+1 Pt</button>
+                        </div>
+
+                        <!-- Rod Strength -->
+                        <div class="bg-gray-700 p-3 rounded flex justify-between items-center">
+                            <div>
+                                <div class="font-bold">Rod Strength</div>
+                                <div class="text-xs text-gray-400">Slows down bar decay</div>
+                                <div class="text-xs text-blue-300">Lvl <span id="lvl-strength">1</span></div>
+                            </div>
+                            <button onclick="buyUpgrade('strength')" class="bg-green-600 hover:bg-green-500 px-3 py-1 rounded font-bold text-sm disabled:opacity-50 disabled:cursor-not-allowed" id="btn-upg-strength">+1 Pt</button>
+                        </div>
+
+                         <!-- Rod Length (Luck) -->
+                         <div class="bg-gray-700 p-3 rounded flex justify-between items-center">
+                            <div>
+                                <div class="font-bold">Rod Length</div>
+                                <div class="text-xs text-gray-400">Reach deeper waters (Better Rarity)</div>
+                                <div class="text-xs text-blue-300">Lvl <span id="lvl-luck">1</span></div>
+                            </div>
+                            <button onclick="buyUpgrade('luck')" class="bg-green-600 hover:bg-green-500 px-3 py-1 rounded font-bold text-sm disabled:opacity-50 disabled:cursor-not-allowed" id="btn-upg-luck">+1 Pt</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Quests Tab -->
+                <div id="tab-quests" class="hidden flex flex-col items-center text-center">
+                    <div class="w-20 h-20 bg-gray-600 rounded-full mb-3 flex items-center justify-center text-4xl border-4 border-yellow-600 shadow-lg relative">
+                        🎅
+                        <div class="absolute -bottom-2 bg-yellow-600 text-xs px-2 py-0.5 rounded text-black font-bold">Cornelius</div>
+                    </div>
+                    
+                    <div class="bg-gray-700 p-4 rounded-lg border border-gray-600 w-full mb-4 relative">
+                        <div class="absolute -top-3 left-1/2 transform -translate-x-1/2 bg-gray-600 px-2 text-xs text-gray-300 rounded">Current Request</div>
+                        <p class="italic text-yellow-100 mb-2" id="quest-dialog">"Ahoy there! The sea is calling. Bring me something good!"</p>
+                        
+                        <div id="quest-target" class="font-bold text-lg text-white my-2">-- No Quest --</div>
+                        
+                        <div class="w-full bg-gray-800 rounded-full h-4 mb-2 overflow-hidden border border-gray-600">
+                            <div id="quest-progress-bar" class="bg-yellow-500 h-full w-0 transition-all duration-300"></div>
+                        </div>
+                        <div class="flex justify-between text-xs text-gray-400">
+                            <span id="quest-count">0/0</span>
+                            <span id="quest-reward">Reward: ???</span>
+                        </div>
+                    </div>
+
+                    <button onclick="claimQuest()" id="btn-claim-quest" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-6 rounded shadow disabled:opacity-50 disabled:cursor-not-allowed">Accept / Claim</button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <!-- Popup Modal (For Crates/Level Up) -->
+    <div id="modal" class="fixed inset-0 modal-bg z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-gray-800 border-2 border-white rounded-lg p-6 max-w-sm w-full text-center shadow-2xl transform scale-100 transition-transform">
+            <h2 id="modal-title" class="text-2xl font-bold text-yellow-400 mb-4">Crate Opened!</h2>
+            <div id="modal-content" class="text-lg mb-6">You found 50 Coins!</div>
+            <button onclick="closeModal()" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-6 rounded">Awesome!</button>
+        </div>
+    </div>
+
+    <script>
+        // --- GAME CONSTANTS & DATA ---
+        
+        const FISH_TYPES = [
+            { name: "Sardine", baseValue: 5, difficulty: 0.8, minDepth: 0 },
+            { name: "Cod", baseValue: 10, difficulty: 1.0, minDepth: 0 },
+            { name: "Herring", baseValue: 12, difficulty: 1.1, minDepth: 0 },
+            { name: "Catfish", baseValue: 25, difficulty: 1.4, minDepth: 1 },
+            { name: "Salmon", baseValue: 35, difficulty: 1.6, minDepth: 2 },
+            { name: "Bass", baseValue: 40, difficulty: 1.7, minDepth: 2 },
+            { name: "Clownfish", baseValue: 60, difficulty: 2.0, minDepth: 3 },
+            { name: "Tuna", baseValue: 80, difficulty: 2.5, minDepth: 4 },
+            { name: "Pufferfish", baseValue: 100, difficulty: 2.8, minDepth: 5 },
+            { name: "Squid", baseValue: 150, difficulty: 3.0, minDepth: 6 },
+            { name: "Shark", baseValue: 300, difficulty: 4.5, minDepth: 8 },
+            { name: "Marlin", baseValue: 500, difficulty: 5.0, minDepth: 9 },
+            { name: "Kraken", baseValue: 1000, difficulty: 6.5, minDepth: 12 }
+        ];
+
+        const COLORS = [
+            { name: "Common", multiplier: 1, color: "#9ca3af" }, // Gray
+            { name: "Green", multiplier: 1.2, color: "#4ade80" },
+            { name: "Blue", multiplier: 1.5, color: "#60a5fa" },
+            { name: "Orange", multiplier: 2.0, color: "#fb923c" },
+            { name: "Purple", multiplier: 3.0, color: "#c084fc" },
+            { name: "Golden", multiplier: 5.0, color: "#facc15" },
+            { name: "Rainbow", multiplier: 10.0, color: "#f472b6" } // Pinkish for rainbow rep
+        ];
+
+        const BAITS = [
+            { id: "worm", name: "Worm", cost: 2, power: 1, desc: "Basic bait. Loves dirt." },
+            { id: "cricket", name: "Cricket", cost: 10, power: 2, desc: "Attracts jumpy fish." },
+            { id: "squid_piece", name: "Squid Bit", cost: 50, power: 4, desc: "Good for bigger fish." },
+            { id: "glitter_lure", name: "Shiny Lure", cost: 200, power: 6, desc: "Attracts rare colors." },
+            { id: "golden_minnow", name: "Gold Minnow", cost: 1000, power: 10, desc: "Legendary bait for legendary fish." }
+        ];
+
+        // --- GAME STATE ---
+        let state = {
+            coins: 0,
+            xp: 0,
+            level: 1,
+            upgradePoints: 0,
+            bait: { "worm": 5 }, // Starting bait
+            activeBaitId: "worm",
+            inventory: [],
+            rod: {
+                speed: 1, // Reel speed
+                strength: 1, // Decay resistance
+                luck: 1 // Rarity/Depth
+            },
+            quest: null,
+            stats: {
+                totalFishCaught: 0
+            }
+        };
+
+        let gameState = "IDLE"; // IDLE, CASTING, WAITING, BITE, REELING
+        let gameLoopId;
+        let particles = [];
+        
+        // Minigame Vars
+        let mgProgress = 0;
+        let mgTimeLeft = 0;
+        let mgMaxTime = 7; // Changed to 7s
+        let mgDecayRate = 0;
+        let mgFillRate = 0;
+        let currentHookedItem = null; // { type: 'fish'|'crate', data: ... }
+
+        // --- DOM ELEMENTS ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const uiCoins = document.getElementById('ui-coins');
+        const uiLevel = document.getElementById('ui-level');
+        const uiXp = document.getElementById('ui-xp');
+        const uiPoints = document.getElementById('ui-points');
+        const uiBaitName = document.getElementById('ui-bait-name');
+        const uiBaitCount = document.getElementById('ui-bait-count');
+        
+        const msgOverlay = document.getElementById('message-overlay');
+        const minigameUi = document.getElementById('minigame-ui');
+        const mgBar = document.getElementById('mg-bar');
+        const mgTimer = document.getElementById('mg-timer');
+        const mobileReelBtn = document.getElementById('mobile-reel-btn');
+
+        // --- INIT ---
+        function init() {
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+            
+            // Input Handlers
+            canvas.addEventListener('click', handleCanvasClick);
+            document.addEventListener('keydown', handleKeyDown);
+            mobileReelBtn.addEventListener('touchstart', (e) => { e.preventDefault(); reelAction(); });
+            mobileReelBtn.addEventListener('mousedown', (e) => { e.preventDefault(); reelAction(); });
+
+            updateUI();
+            updateShopUI();
+            updateUpgradeUI();
+            generateQuest();
+            
+            // Start render loop
+            requestAnimationFrame(renderLoop);
+        }
+
+        function resizeCanvas() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+        }
+
+        // --- CORE GAME LOOP LOGIC ---
+
+        function handleCanvasClick() {
+            if (gameState === "IDLE") {
+                castLine();
+            }
+        }
+
+        function handleKeyDown(e) {
+            if (e.code === "Space") {
+                if (gameState === "IDLE") {
+                    castLine();
+                } else if (gameState === "REELING") {
+                    reelAction();
+                }
+            }
+        }
+
+        function castLine() {
+            if (gameState !== "IDLE") return;
+
+            // Check Bait
+            if (!state.bait[state.activeBaitId] || state.bait[state.activeBaitId] <= 0) {
+                showMessage("Out of bait! Visit the shop.", "red");
+                switchTab('shop');
+                return;
+            }
+
+            // Consume Bait
+            state.bait[state.activeBaitId]--;
+            updateUI();
+
+            gameState = "CASTING";
+            // Animation delay sim
+            setTimeout(() => {
+                gameState = "WAITING";
+                showMessage("Waiting for bite...", "white");
+                startBiteTimer();
+            }, 500);
+        }
+
+        function startBiteTimer() {
+            // Wait time depends on bait power and random luck
+            // Higher luck = slightly faster bites
+            const baseWait = 2000;
+            const randomWait = Math.random() * 4000; 
+            const waitTime = Math.max(1000, baseWait + randomWait - (state.rod.luck * 100));
+
+            setTimeout(() => {
+                if(gameState === "WAITING") {
+                    triggerBite();
+                }
+            }, waitTime);
+        }
+
+        function triggerBite() {
+            gameState = "BITE";
+            showMessage("!!! CLICK SPACE / TAP !!!", "yellow");
+            
+            // Determine what we hooked
+            const isCrate = Math.random() < 0.15; // 15% chance for crate
+            
+            if (isCrate) {
+                currentHookedItem = { type: 'crate' };
+                setupMinigame(1.0); // Standard difficulty for crate
+            } else {
+                // Determine fish
+                const baitPower = BAITS.find(b => b.id === state.activeBaitId).power;
+                const maxDepth = state.rod.luck + baitPower + 2; 
+                
+                // Filter possible fish based on depth
+                const possibleFish = FISH_TYPES.filter(f => f.minDepth <= maxDepth);
+                // Weighted random for better fish
+                let fish = possibleFish[Math.floor(Math.random() * possibleFish.length)];
+                
+                // Chance to reroll for better fish if Luck is high
+                if (Math.random() * 10 < state.rod.luck) {
+                     const betterFish = possibleFish[Math.floor(Math.random() * possibleFish.length)];
+                     if (betterFish.difficulty > fish.difficulty) fish = betterFish;
+                }
+
+                // Determine Color
+                let color = COLORS[0];
+                const roll = Math.random() * 100;
+                // Simple rarity tiers
+                if (roll > 98) color = COLORS[6]; // Rainbow
+                else if (roll > 95) color = COLORS[5]; // Gold
+                else if (roll > 85) color = COLORS[4];
+                else if (roll > 70) color = COLORS[3];
+                else if (roll > 50) color = COLORS[2];
+                else if (roll > 30) color = COLORS[1];
+
+                currentHookedItem = { 
+                    type: 'fish', 
+                    data: { ...fish }, // clone
+                    color: color
+                };
+                
+                // Calculate difficulty
+                // Base difficulty * Color Multiplier
+                // Reduced by Rod Strength
+                let diff = fish.difficulty * (1 + (color.multiplier * 0.1));
+                setupMinigame(diff);
+            }
+
+            // Small delay before interaction starts
+            setTimeout(() => {
+                gameState = "REELING";
+                msgOverlay.classList.add('hidden');
+                minigameUi.classList.remove('hidden');
+                minigameUi.classList.add('flex');
+                mobileReelBtn.classList.remove('hidden'); // Show button on mobile
+                
+                lastFrameTime = performance.now();
+                requestAnimationFrame(minigameLoop);
+            }, 500);
+        }
+
+        // --- MINIGAME ---
+        let lastFrameTime = 0;
+
+        function setupMinigame(difficulty) {
+            // Difficulty 1.0 = Standard
+            // Higher difficulty = Faster decay, slower fill
+            
+            mgProgress = 30; // Start at 30%
+            mgMaxTime = 7; // CHANGED TO 7 Seconds
+            mgTimeLeft = mgMaxTime;
+            
+            // Formulas
+            // Fill Rate: improved by Rod Speed
+            // BOOSTED base fill significantly to accommodate 7s timer
+            const baseFill = 15; 
+            mgFillRate = baseFill + (state.rod.speed * 2.5);
+
+            // Decay Rate: increased by Difficulty, decreased by Rod Strength
+            // REDUCED base decay to make it less punishing
+            const baseDecay = 10;
+            let decayMult = difficulty;
+            // Strength reduces decay
+            let resistance = state.rod.strength * 2; 
+            
+            mgDecayRate = Math.max(2, (baseDecay * decayMult) - resistance);
+        }
+
+        function reelAction() {
+            if (gameState !== "REELING") return;
+            // Add progress
+            mgProgress += mgFillRate;
+            if (mgProgress > 100) mgProgress = 100;
+            updateMinigameUI();
+            
+            // Visual shake
+            canvas.classList.add('shake-element');
+            setTimeout(() => canvas.classList.remove('shake-element'), 200);
+
+            // Add Particles
+            for(let i=0; i<4; i++) {
+                particles.push({
+                    x: canvas.width * 0.35 + 25, // Approx rod tip
+                    y: canvas.height * 0.6 - 20,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 1.0,
+                    color: 'white'
+                });
+            }
+        }
+
+        function minigameLoop(timestamp) {
+            if (gameState !== "REELING") return;
+            
+            const dt = (timestamp - lastFrameTime) / 1000;
+            lastFrameTime = timestamp;
+
+            // Decay progress
+            mgProgress -= mgDecayRate * dt;
+            
+            // Timer
+            mgTimeLeft -= dt;
+
+            // Win Condition 1: Filled bar completely
+            if (mgProgress >= 100) {
+                catchFish();
+                return;
+            }
+
+            // Time Run Out Logic
+            if (mgTimeLeft <= 0) {
+                // Modified Win Condition: If time is up, but bar is > 50%, you catch it!
+                // This prevents "It got away" when the bar is green (which is >70%)
+                if (mgProgress >= 50) {
+                    catchFish();
+                } else {
+                    loseFish();
+                }
+                return;
+            }
+
+            // Lose Condition: Bar hits 0 before time is up
+            if (mgProgress <= 0) {
+                loseFish();
+                return;
+            }
+
+            updateMinigameUI();
+            requestAnimationFrame(minigameLoop);
+        }
+
+        function updateMinigameUI() {
+            mgBar.style.width = mgProgress + "%";
+            mgTimer.innerText = mgTimeLeft.toFixed(1);
+            
+            // Dynamic color
+            if (mgProgress < 30) mgBar.className = "h-full bg-red-500 w-0 transition-all duration-75";
+            else if (mgProgress < 50) mgBar.className = "h-full bg-yellow-500 w-0 transition-all duration-75"; // Yellow until safe zone
+            else mgBar.className = "h-full bg-green-500 w-0 transition-all duration-75"; // Green now means SAFE (>50%)
+        }
+
+        function loseFish() {
+            gameState = "IDLE";
+            minigameUi.classList.add('hidden');
+            minigameUi.classList.remove('flex');
+            mobileReelBtn.classList.add('hidden');
+            showMessage("It got away!", "red");
+        }
+
+        function catchFish() {
+            gameState = "IDLE";
+            minigameUi.classList.add('hidden');
+            minigameUi.classList.remove('flex');
+            mobileReelBtn.classList.add('hidden');
+            
+            if (currentHookedItem.type === 'crate') {
+                openCrate();
+            } else {
+                const fish = currentHookedItem.data;
+                const color = currentHookedItem.color;
+                
+                // Calculate Value
+                const val = Math.floor(fish.baseValue * color.multiplier);
+                
+                // Add to inventory
+                const inventoryItem = {
+                    name: fish.name,
+                    color: color.name,
+                    hex: color.color,
+                    value: val,
+                    id: Date.now()
+                };
+                
+                state.inventory.push(inventoryItem);
+                
+                // Gain XP
+                const xpGain = Math.floor(val / 2) + 5;
+                addXp(xpGain);
+                
+                // Check Quest
+                checkQuest(inventoryItem);
+
+                // Show Popup
+                showModal("Nice Catch!", `
+                    <div class="text-4xl mb-2" style="color:${color.color}">🐟</div>
+                    <div class="font-bold text-xl" style="color:${color.color}">${color.name} ${fish.name}</div>
+                    <div class="text-yellow-400 mt-2">+${val} Coins Value</div>
+                    <div class="text-blue-300">+${xpGain} XP</div>
+                `);
+
+                updateInventoryUI();
+            }
+        }
+
+        function openCrate() {
+            const roll = Math.random();
+            let msg = "";
+            let title = "Wooden Crate";
+            
+            if (roll < 0.4) {
+                // Coins
+                const amt = Math.floor(Math.random() * 100) + 50;
+                addCoins(amt);
+                msg = `Found <span class="text-yellow-400 font-bold">${amt} Coins</span>!`;
+            } else if (roll < 0.7) {
+                // XP
+                const amt = Math.floor(Math.random() * 100) + 50;
+                addXp(amt);
+                msg = `Found <span class="text-blue-400 font-bold">${amt} XP</span>!`;
+            } else {
+                // Rare Fish
+                const rareFish = FISH_TYPES[Math.min(FISH_TYPES.length-1, Math.floor(Math.random() * 5) + 5)];
+                const item = {
+                    name: rareFish.name,
+                    color: "Crate",
+                    hex: "#ffffff",
+                    value: rareFish.baseValue * 2,
+                    id: Date.now()
+                };
+                state.inventory.push(item);
+                updateInventoryUI();
+                msg = `A trapped <span class="font-bold text-white">${rareFish.name}</span> jumped out!`;
+            }
+
+            showModal(title, msg);
+        }
+
+        // --- SYSTEM ---
+
+        function addXp(amount) {
+            state.xp += amount;
+            // Level Calc: Level * 100 base
+            const req = state.level * 100;
+            if (state.xp >= req) {
+                state.xp -= req;
+                state.level++;
+                state.upgradePoints++;
+                updateUpgradeUI();
+                showMessage("LEVEL UP!", "cyan");
+            }
+            updateUI();
+        }
+
+        function addCoins(amount) {
+            state.coins += amount;
+            updateUI();
+        }
+
+        function showMessage(text, color) {
+            msgOverlay.innerText = text;
+            msgOverlay.style.color = color;
+            msgOverlay.classList.remove('hidden');
+            // Auto hide after 2s if in IDLE
+            setTimeout(() => {
+                if(gameState === "IDLE") msgOverlay.classList.add('hidden');
+            }, 2000);
+        }
+
+        function showModal(title, contentHTML) {
+            document.getElementById('modal-title').innerText = title;
+            document.getElementById('modal-content').innerHTML = contentHTML;
+            document.getElementById('modal').classList.remove('hidden');
+        }
+
+        function closeModal() {
+            document.getElementById('modal').classList.add('hidden');
+        }
+        window.closeModal = closeModal;
+
+        // --- QUESTS ---
+        function generateQuest() {
+            if (state.quest) return;
+            
+            // Logic to verify current ability
+            // Don't ask for Sharks if level 1
+            const maxIdx = Math.min(FISH_TYPES.length -1, state.level + 2);
+            const fish = FISH_TYPES[Math.floor(Math.random() * maxIdx)];
+            
+            // Random color
+            const cIdx = Math.floor(Math.random() * Math.min(COLORS.length, 3)); // Only common colors for quests usually
+            const color = COLORS[cIdx];
+
+            const count = Math.floor(Math.random() * 3) + 1;
+            const rewardCoins = (fish.baseValue * color.multiplier * count * 2) + 50;
+            const rewardXp = 50 * count;
+
+            state.quest = {
+                targetName: fish.name,
+                targetColor: color.name,
+                targetColorHex: color.color,
+                countNeeded: count,
+                currentCount: 0,
+                rewardCoins: Math.floor(rewardCoins),
+                rewardXp: rewardXp,
+                active: false // Needs to be claimed
+            };
+            
+            updateQuestUI();
+        }
+
+        function claimQuest() {
+            if (state.quest && !state.quest.active) {
+                state.quest.active = true;
+                document.getElementById('quest-dialog').innerText = `"Fantastic! I'll be waiting for those fish."`;
+                updateQuestUI();
+            }
+        }
+        window.claimQuest = claimQuest;
+
+        function checkQuest(caughtItem) {
+            if (!state.quest || !state.quest.active) return;
+            
+            if (caughtItem.name === state.quest.targetName && caughtItem.color === state.quest.targetColor) {
+                state.quest.currentCount++;
+                
+                if (state.quest.currentCount >= state.quest.countNeeded) {
+                    // Complete
+                    addCoins(state.quest.rewardCoins);
+                    addXp(state.quest.rewardXp);
+                    showModal("Quest Complete!", `Cornelius is happy!<br>+${state.quest.rewardCoins} Coins<br>+${state.quest.rewardXp} XP`);
+                    state.quest = null;
+                    setTimeout(generateQuest, 2000); // New quest after delay
+                }
+                updateQuestUI();
+            }
+        }
+
+        // --- SHOP & INVENTORY LOGIC ---
+        function buyBait(id) {
+            const bait = BAITS.find(b => b.id === id);
+            if (state.coins >= bait.cost) {
+                state.coins -= bait.cost;
+                state.bait[id] = (state.bait[id] || 0) + 1;
+                updateUI();
+                updateShopUI();
+            } else {
+                showMessage("Not enough coins!", "red");
+            }
+        }
+        window.buyBait = buyBait;
+
+        function selectBait(id) {
+            if (state.bait[id] > 0) {
+                state.activeBaitId = id;
+                updateUI();
+                updateShopUI();
+            }
+        }
+        window.selectBait = selectBait;
+
+        function scroungeForWorms() {
+            if (state.coins < 5 && state.bait['worm'] < 1) {
+                state.bait['worm'] = (state.bait['worm'] || 0) + 3;
+                showMessage("You dug up 3 worms!", "brown");
+                updateUI();
+                updateShopUI();
+            } else {
+                showMessage("You don't need to scrounge yet.", "gray");
+            }
+        }
+        window.scroungeForWorms = scroungeForWorms;
+
+        function buyUpgrade(type) {
+            if (state.upgradePoints > 0) {
+                state.upgradePoints--;
+                state.rod[type]++;
+                updateUpgradeUI();
+                updateUI();
+            }
+        }
+        window.buyUpgrade = buyUpgrade;
+
+        function sellAllFish() {
+            if (state.inventory.length === 0) return;
+            
+            let total = 0;
+            state.inventory.forEach(item => total += item.value);
+            state.inventory = [];
+            addCoins(total);
+            updateInventoryUI();
+            showMessage(`Sold all for ${total} Coins!`, "yellow");
+        }
+        window.sellAllFish = sellAllFish;
+
+        // --- UI UPDATERS ---
+
+        function updateUI() {
+            uiCoins.innerText = state.coins;
+            uiLevel.innerText = state.level;
+            uiXp.innerText = Math.floor(state.xp);
+            uiPoints.innerText = state.upgradePoints;
+            
+            const curBait = BAITS.find(b => b.id === state.activeBaitId);
+            uiBaitName.innerText = curBait.name;
+            uiBaitCount.innerText = "x" + (state.bait[state.activeBaitId] || 0);
+        }
+
+        function updateShopUI() {
+            const list = document.getElementById('bait-list');
+            list.innerHTML = "";
+            
+            BAITS.forEach(b => {
+                const count = state.bait[b.id] || 0;
+                const activeClass = state.activeBaitId === b.id ? "border-yellow-400 bg-gray-600" : "border-gray-600 bg-gray-700";
+                
+                const html = `
+                <div class="border rounded p-2 flex justify-between items-center ${activeClass}">
+                    <div class="cursor-pointer flex-1" onclick="selectBait('${b.id}')">
+                        <div class="font-bold text-white">${b.name} <span class="text-xs text-gray-400">(${count})</span></div>
+                        <div class="text-xs text-gray-300">${b.desc}</div>
+                    </div>
+                    <div class="flex flex-col items-end">
+                        <div class="text-yellow-400 font-bold text-sm">${b.cost}c</div>
+                        <button onclick="buyBait('${b.id}')" class="bg-green-700 hover:bg-green-600 text-xs text-white px-2 py-1 rounded mt-1">Buy</button>
+                    </div>
+                </div>`;
+                list.innerHTML += html;
+            });
+        }
+
+        function updateUpgradeUI() {
+            document.getElementById('upgrade-points-display').innerText = state.upgradePoints;
+            
+            document.getElementById('lvl-speed').innerText = state.rod.speed;
+            document.getElementById('lvl-strength').innerText = state.rod.strength;
+            document.getElementById('lvl-luck').innerText = state.rod.luck;
+            
+            const hasPoints = state.upgradePoints > 0;
+            document.getElementById('btn-upg-speed').disabled = !hasPoints;
+            document.getElementById('btn-upg-strength').disabled = !hasPoints;
+            document.getElementById('btn-upg-luck').disabled = !hasPoints;
+        }
+
+        function updateQuestUI() {
+            if (!state.quest) {
+                document.getElementById('quest-target').innerText = "Waiting for Cornelius...";
+                document.getElementById('btn-claim-quest').disabled = true;
+                document.getElementById('btn-claim-quest').innerText = "Wait...";
+                return;
+            }
+
+            const q = state.quest;
+            const targetHtml = `<span style="color:${q.targetColorHex}">${q.targetColor}</span> ${q.targetName}`;
+            document.getElementById('quest-target').innerHTML = `Catch ${q.countNeeded} ${targetHtml}`;
+            document.getElementById('quest-count').innerText = `${q.currentCount} / ${q.countNeeded}`;
+            document.getElementById('quest-reward').innerText = `${q.rewardCoins}c | ${q.rewardXp}xp`;
+            
+            const pct = (q.currentCount / q.countNeeded) * 100;
+            document.getElementById('quest-progress-bar').style.width = pct + "%";
+
+            const btn = document.getElementById('btn-claim-quest');
+            if (!q.active) {
+                btn.disabled = false;
+                btn.innerText = "Accept Quest";
+                btn.className = "bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-6 rounded shadow";
+            } else {
+                btn.disabled = true;
+                btn.innerText = "In Progress";
+                btn.className = "bg-gray-600 text-gray-400 font-bold py-2 px-6 rounded shadow cursor-default";
+            }
+        }
+
+        function updateInventoryUI() {
+            const list = document.getElementById('inventory-list');
+            if (state.inventory.length === 0) {
+                list.innerHTML = '<div class="text-gray-500 text-center italic mt-10">Empty...</div>';
+                return;
+            }
+            
+            list.innerHTML = "";
+            state.inventory.slice().reverse().forEach(item => {
+                list.innerHTML += `
+                <div class="bg-gray-700 p-2 rounded flex justify-between items-center border-l-4" style="border-left-color: ${item.hex}">
+                    <div>
+                        <span class="font-bold text-sm" style="color: ${item.hex}">${item.color} ${item.name}</span>
+                    </div>
+                    <div class="text-yellow-400 font-bold text-sm">${item.value}c</div>
+                </div>`;
+            });
+        }
+
+        function switchTab(tabName) {
+            ['inventory', 'shop', 'upgrades', 'quests'].forEach(t => {
+                document.getElementById(`tab-${t}`).classList.add('hidden');
+                document.getElementById(`tab-btn-${t}`).classList.remove('border-blue-400', 'text-blue-400');
+                document.getElementById(`tab-btn-${t}`).classList.add('text-gray-400');
+            });
+            document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+            document.getElementById(`tab-btn-${tabName}`).classList.add('border-blue-400', 'text-blue-400');
+            document.getElementById(`tab-btn-${tabName}`).classList.remove('text-gray-400');
+            
+            if (tabName === 'shop') updateShopUI();
+            if (tabName === 'upgrades') updateUpgradeUI();
+            if (tabName === 'inventory') updateInventoryUI();
+            if (tabName === 'quests') updateQuestUI();
+        }
+        window.switchTab = switchTab;
+
+        // --- RENDER LOOP ---
+        function renderLoop(time) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            drawSky(time);
+            drawWater(time);
+            drawPier();
+            drawCharacter(time);
+            drawParticles(time);
+
+            requestAnimationFrame(renderLoop);
+        }
+
+        function drawSky(time) {
+            // Gradient Sky
+            const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0, "#87CEEB");
+            grad.addColorStop(1, "#E0F6FF");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0,0, canvas.width, canvas.height);
+
+            // Sun
+            const sunY = 50 + Math.sin(time / 2000) * 5;
+            ctx.fillStyle = "#FDB813";
+            ctx.beginPath();
+            ctx.arc(canvas.width - 50, sunY, 30, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(253, 184, 19, 0.3)";
+            ctx.beginPath();
+            ctx.arc(canvas.width - 50, sunY, 40 + Math.sin(time/500)*5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Clouds
+            ctx.fillStyle = "rgba(255,255,255,0.8)";
+            const cloudX = (time / 50) % (canvas.width + 200) - 100;
+            
+            // Cloud 1
+            ctx.beginPath();
+            ctx.arc(cloudX, 80, 20, 0, Math.PI * 2);
+            ctx.arc(cloudX + 25, 70, 30, 0, Math.PI * 2);
+            ctx.arc(cloudX + 50, 80, 20, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Cloud 2 (Slower)
+            const cloud2X = ((time / 80) + 200) % (canvas.width + 200) - 100;
+            ctx.beginPath();
+            ctx.arc(cloud2X, 120, 15, 0, Math.PI * 2);
+            ctx.arc(cloud2X + 20, 110, 25, 0, Math.PI * 2);
+            ctx.arc(cloud2X + 40, 120, 15, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function drawWater(time) {
+            // Base Water
+            ctx.fillStyle = "#006994";
+            ctx.fillRect(0, canvas.height * 0.7, canvas.width, canvas.height * 0.3);
+
+            // Waves
+            ctx.strokeStyle = "rgba(255,255,255,0.3)";
+            ctx.lineWidth = 2;
+            
+            for(let i=0; i<3; i++) {
+                const yOffset = i * 20;
+                ctx.beginPath();
+                for(let x=0; x<=canvas.width; x+=10) {
+                    const y = canvas.height * 0.7 + yOffset + Math.sin((x + time/10)/50) * 5;
+                    if(x==0) ctx.moveTo(x,y);
+                    else ctx.lineTo(x,y);
+                }
+                ctx.stroke();
+            }
+        }
+
+        function drawPier() {
+            ctx.fillStyle = "#8B4513";
+            ctx.fillRect(0, canvas.height * 0.6, canvas.width * 0.4, 20); // Surface
+            
+            // Wood Texture Lines
+            ctx.strokeStyle = "#5D4037";
+            ctx.lineWidth = 2;
+            for(let i=0; i<canvas.width * 0.4; i+=20) {
+                 ctx.beginPath();
+                 ctx.moveTo(i, canvas.height * 0.6);
+                 ctx.lineTo(i, canvas.height * 0.6 + 20);
+                 ctx.stroke();
+            }
+
+            // Pillars
+            ctx.fillStyle = "#5D4037";
+            ctx.fillRect(50, canvas.height * 0.6 + 20, 20, canvas.height);
+            ctx.fillRect(canvas.width * 0.3, canvas.height * 0.6 + 20, 20, canvas.height);
+        }
+
+        function drawCharacter(time) {
+            // Anchor point
+            const x = canvas.width * 0.35;
+            const y = canvas.height * 0.6 - 40;
+            
+            // Legs
+            ctx.strokeStyle = "black";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(x - 5, y + 15);
+            ctx.lineTo(x - 5, y + 40); // Left Leg
+            ctx.moveTo(x + 5, y + 15);
+            ctx.lineTo(x + 5, y + 40); // Right Leg
+            ctx.stroke();
+
+            // Body (Bean)
+            ctx.fillStyle = "#fbbf24"; // Amber-400
+            ctx.beginPath();
+            ctx.ellipse(x, y, 20, 30, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#d97706";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Face
+            ctx.fillStyle = "black";
+            // Eyes
+            ctx.beginPath();
+            if (gameState === "BITE" || gameState === "REELING") {
+                // Intense eyes
+                ctx.moveTo(x - 12, y - 8); ctx.lineTo(x - 4, y - 2);
+                ctx.moveTo(x + 12, y - 8); ctx.lineTo(x + 4, y - 2);
+                ctx.stroke();
+                ctx.fillRect(x - 10, y - 5, 4, 4);
+                ctx.fillRect(x + 6, y - 5, 4, 4);
+            } else {
+                ctx.arc(x - 8, y - 5, 3, 0, Math.PI * 2);
+                ctx.arc(x + 8, y - 5, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            // Smile
+            ctx.beginPath();
+            if (gameState === "REELING") {
+                ctx.arc(x, y + 8, 5, 0, Math.PI * 2); // Open mouth
+                ctx.fill();
+            } else {
+                ctx.arc(x, y + 5, 8, 0.2, Math.PI - 0.2);
+                ctx.stroke();
+            }
+
+            // Hat
+            ctx.fillStyle = "#ef4444"; // Red Hat
+            ctx.beginPath();
+            ctx.moveTo(x - 25, y - 15);
+            ctx.lineTo(x + 25, y - 15); // Brim
+            ctx.lineTo(x + 15, y - 35); // Top right
+            ctx.lineTo(x - 15, y - 35); // Top left
+            ctx.closePath();
+            ctx.fill();
+
+            // Arms (Holding Rod)
+            ctx.strokeStyle = "black";
+            ctx.beginPath();
+            ctx.moveTo(x + 10, y + 10);
+            
+            let rodAngle = -0.5; // Idle angle
+            if (gameState === "CASTING") rodAngle = -1.5;
+            if (gameState === "REELING") {
+                // Bob rod while reeling
+                rodAngle = -0.5 + Math.sin(time / 100) * 0.2;
+            }
+
+            // Rod End position
+            const rodLen = 60;
+            const rodEx = x + 10 + Math.cos(rodAngle) * rodLen;
+            const rodEy = y + 10 + Math.sin(rodAngle) * rodLen;
+
+            // Draw Arm
+            ctx.lineTo(x + 25, y + 15);
+            ctx.stroke();
+
+            // Draw Rod
+            ctx.beginPath();
+            ctx.moveTo(x + 15, y + 15); // Handle
+            ctx.lineTo(rodEx, rodEy); // Tip
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "#5D4037";
+            ctx.stroke();
+
+            // Fishing Line
+            if (gameState !== "IDLE") {
+                ctx.beginPath();
+                ctx.moveTo(rodEx, rodEy);
+                
+                // Line goes to water
+                // Float position logic
+                let floatX = rodEx + 20;
+                let floatY = canvas.height * 0.7; // Water level
+                
+                if (gameState === "CASTING") {
+                    floatX += 50;
+                    floatY -= 20; // In air
+                } else if (gameState === "REELING") {
+                    // Pulling in
+                    floatX = rodEx + (100 - mgProgress); // gets closer
+                } else {
+                    // Waiting
+                    floatX = rodEx + 50;
+                    floatY = canvas.height * 0.7 + Math.sin(time / 500) * 5; // Bobbing
+                }
+
+                // If bite, shake float
+                if (gameState === "BITE") {
+                    floatX += (Math.random() - 0.5) * 10;
+                    floatY += (Math.random() - 0.5) * 10;
+                }
+
+                ctx.lineTo(floatX, floatY);
+                ctx.strokeStyle = "white";
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                // Draw Bobber
+                ctx.beginPath();
+                ctx.arc(floatX, floatY, 5, 0, Math.PI * 2);
+                ctx.fillStyle = "red";
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(floatX, floatY, 5, 0, Math.PI, false); // Bottom half white
+                ctx.fillStyle = "white";
+                ctx.fill();
+            }
+        }
+
+        function drawParticles(time) {
+            for(let i=particles.length-1; i>=0; i--) {
+                const p = particles[i];
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 2, 0, Math.PI*2);
+                ctx.fill();
+                
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.05;
+                
+                if(p.life <= 0) particles.splice(i, 1);
+            }
+            ctx.globalAlpha = 1.0;
+        }
+
+        // Start
+        init();
+
+    </script>
+</body>
+</html>
